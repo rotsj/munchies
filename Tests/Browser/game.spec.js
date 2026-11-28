@@ -1,4 +1,7 @@
-import { expect, test } from '@playwright/test';
+import { expect, test as testWithServiceWorker } from '@playwright/test';
+
+// Keep service-worker precaching in the PWA tests so it does not compete with gameplay startup.
+const test = testWithServiceWorker.extend({ serviceWorkers: 'block' });
 
 const progressKey = 'munchies.pwa.progress.v1';
 const emptyProgress = {
@@ -192,6 +195,8 @@ async function openTitleScreen(page, { manualFrames = false } = {}) {
   if (manualFrames) await controlAnimationFrames(page, { fromStartup: true });
   await page.goto('/');
   if (manualFrames) {
+    // The document can finish loading while SwiftWasm is still starting.
+    await expect(page.locator('#btn-play'), 'SwiftWasm startup completes').toBeEnabled({ timeout: 15_000 });
     await expect.poll(() => page.evaluate(() => window.munchiesProbe.rasterizedSprites.size), {
       message: 'All tile sprites are rasterized before starting the run',
     }).toBe(8);
@@ -1050,7 +1055,7 @@ test('iOS install tip appears only in a normal Safari tab and remembers dismissa
   await expect(tip).toBeHidden();
 });
 
-test('service worker pre-caches executable, glue and sprites and supports cold offline play', async ({ page, context }) => {
+testWithServiceWorker('service worker pre-caches executable, glue and sprites and supports cold offline play', async ({ page, context }) => {
   await instrument(page);
   await page.goto('/manifest.webmanifest');
   await page.evaluate(() => caches.open('unrelated-cache'));
