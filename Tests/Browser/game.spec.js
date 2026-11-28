@@ -192,6 +192,8 @@ async function openTitleScreen(page, { manualFrames = false } = {}) {
   if (manualFrames) await controlAnimationFrames(page, { fromStartup: true });
   await page.goto('/');
   if (manualFrames) {
+    // The document can finish loading while SwiftWasm is still starting.
+    await expect(page.locator('#btn-play'), 'SwiftWasm startup completes').toBeEnabled({ timeout: 15_000 });
     await expect.poll(() => page.evaluate(() => window.munchiesProbe.rasterizedSprites.size), {
       message: 'All tile sprites are rasterized before starting the run',
     }).toBe(8);
