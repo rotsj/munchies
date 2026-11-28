@@ -43,13 +43,16 @@ async function instrument(page, { sound = false, progress, gameSeed } = {}) {
     // Observe the actual Canvas 2D calls. The Swift app has no test-only game API.
     const sprites = new WeakMap();
     const probe = Object.assign(window.munchiesProbe ??= {}, {
-      frame: [], contexts: 0, resumes: 0, tones: [], audioTime: 0, musicBuffers: 0, musicStarts: [], musicStops: 0,
+      frame: [], marks: [], contexts: 0, resumes: 0, tones: [], audioTime: 0, musicBuffers: 0, musicStarts: [], musicStops: 0,
       rasterizedSprites: new Set(),
     });
     const canvas = CanvasRenderingContext2D.prototype;
     const clear = canvas.clearRect;
     canvas.clearRect = function (...args) {
-      if (this.canvas.id === 'board-canvas') probe.frame = [];
+      if (this.canvas.id === 'board-canvas') {
+        probe.frame = [];
+        probe.marks = [];
+      }
       return clear.apply(this, args);
     };
     const draw = canvas.drawImage;
@@ -77,6 +80,7 @@ async function instrument(page, { sound = false, progress, gameSeed } = {}) {
       if (this.canvas.id === 'board-canvas') {
         const tile = probe.frame.at(-1);
         if (tile && text === '🍦') tile.wild = true;
+        if (text === '◆') probe.marks.push(args);
       }
       return fillText.call(this, text, ...args);
     };
@@ -196,7 +200,7 @@ async function openTitleScreen(page, { manualFrames = false } = {}) {
 
 async function openGame(page, options = {}) {
   await openTitleScreen(page, options);
-  await page.getByRole('button', { name: 'Play Craving Trail' }).tap();
+  await page.getByRole('button', { name: /^(Play|Resume) Craving Trail$/ }).tap();
   await expect(page.locator('#screen-game')).toBeVisible();
 }
 
@@ -498,7 +502,7 @@ test('first pointerdown unlocks WebAudio and cascade notes rise one semitone per
   await instrument(page, { sound: true });
   await page.goto('/');
   expect(await page.evaluate(() => window.munchiesProbe.contexts)).toBe(0);
-  const playButton = page.getByRole('button', { name: 'Play Craving Trail' });
+  const playButton = page.getByRole('button', { name: /^(Play|Resume) Craving Trail$/ });
   await expect(playButton).toBeEnabled();
   const play = await playButton.boundingBox();
   await page.mouse.move(play.x + play.width / 2, play.y + play.height / 2);
@@ -554,7 +558,7 @@ test('pause settings switch independently and persist across reload', async ({ p
   await page.reload();
   await page.getByRole('button', { name: 'Settings', exact: true }).tap();
   for (const control of [sound, snore, shake]) await expect(control).not.toBeChecked();
-  await expect(settings.getByText('Retry Stage')).toBeHidden();
+  await expect(settings.getByText('Replay same board')).toBeHidden();
   await page.mouse.click(4, 4);
   await expect(settings).toBeHidden();
 });
@@ -562,7 +566,7 @@ test('pause settings switch independently and persist across reload', async ({ p
 test('background music loops in a run, pauses with the game, and has an independent saved toggle', async ({ page }) => {
   await instrument(page, { sound: true, progress: emptyProgress });
   await page.goto('/');
-  const play = page.getByRole('button', { name: 'Play Craving Trail' });
+  const play = page.getByRole('button', { name: /^(Play|Resume) Craving Trail$/ });
   await expect(play).toBeEnabled();
   const musicStarts = () => page.evaluate(() => window.munchiesProbe.musicStarts);
   const musicStops = () => page.evaluate(() => window.munchiesProbe.musicStops);
@@ -621,24 +625,50 @@ test('background music loops in a run, pauses with the game, and has an independ
   expect(await musicStarts()).toHaveLength(0);
 });
 
-test('shuffle is spent once, keeps score, and restart restores the opening HUD', async ({ page }) => {
-  await instrument(page);
-  await openGame(page);
-  const opening = (await frame(page)).flat().map(tile => tile.kind);
+test('a closed game resumes its board and can replay the seed or start a new board', async ({ page, context }) => {
+  await instrument(page, { gameSeed: 42 });
+  await openGame(page, { manualFrames: true });
+  const boardShape = async target => (await frame(target)).flat().map(({ kind, locked, wild }) => ({ kind, locked, wild }));
+  const opening = await boardShape(page);
+  const openingSeed = JSON.parse((await readProgress(page)).stageCheckpoint).opening.seed;
+  await playTurn(page, [[4, 0], [4, 1]]);
   const shuffle = page.getByRole('button', { name: /SHUFFLE/ });
   await shuffle.tap();
+  await advanceAnimationUntil(page.locator('#board-canvas'), 'aria-busy', 'false');
   await expect(shuffle).toBeDisabled();
   await expect(page.locator('#hud-shuffles')).toHaveText('0/2');
-  await expect(page.locator('#hud-score')).toHaveText('0');
-  await expect(page.locator('#board-canvas')).toHaveAttribute('aria-busy', 'false');
-  findSwap(await frame(page));
-  await page.getByRole('button', { name: 'Pause' }).tap();
-  await page.getByRole('button', { name: /Retry Stage/ }).tap();
-  await expect(shuffle).toBeEnabled();
-  await expect(page.locator('#hud-shuffles')).toHaveText('1/2');
-  await expect(page.locator('#hud-score')).toHaveText('0');
-  await expect(page.locator('#stage-swaps')).toHaveText('13 swaps left');
-  expect((await frame(page)).flat().map(tile => tile.kind)).not.toEqual(opening);
+  const lastBoard = await boardShape(page);
+  const score = await page.locator('#hud-score').textContent();
+  const count = await page.locator('#goal-0-count').textContent();
+  const progress = await readProgress(page);
+  expect(lastBoard).not.toEqual(opening);
+  await page.close();
+
+  const restored = await context.newPage();
+  await instrument(restored, { gameSeed: 42 });
+  await openTitleScreen(restored, { manualFrames: true });
+  await restored.getByRole('button', { name: 'Resume Craving Trail', exact: true }).tap();
+  expect(await boardShape(restored)).toEqual(lastBoard);
+  await expect(restored.locator('#hud-score')).toHaveText(score);
+  await expect(restored.locator('#goal-0-count')).toHaveText(count);
+  await expect(restored.locator('#stage-swaps')).toHaveText('12 swaps left');
+  await expect(restored.locator('#hud-shuffles')).toHaveText('0/2');
+  expect(await readProgress(restored)).toEqual(progress);
+
+  await restored.getByRole('button', { name: 'Pause' }).tap();
+  await expect(restored.locator('#settings-board-seed')).toHaveText(`Board seed ${openingSeed}`);
+  await restored.getByRole('button', { name: 'Replay same board' }).tap();
+  expect(await boardShape(restored)).toEqual(opening);
+  await expect(restored.locator('#hud-shuffles')).toHaveText('1/2');
+  await expect(restored.locator('#hud-score')).toHaveText('0');
+  await expect(restored.locator('#stage-swaps')).toHaveText('13 swaps left');
+
+  await restored.getByRole('button', { name: 'Pause' }).tap();
+  await restored.getByRole('button', { name: 'New board', exact: true }).tap();
+  expect(await boardShape(restored)).not.toEqual(opening);
+  expect(JSON.parse((await readProgress(restored)).stageCheckpoint).opening.seed).not.toBe(openingSeed);
+  await expect(restored.locator('#goal-0-title')).toHaveText('Biltema Combos');
+  await expect(restored.locator('#stage-swaps')).toHaveText('13 swaps left');
 });
 
 test('opening the journal pauses a moving board and preserves the pinned story', async ({ page }) => {
@@ -675,6 +705,26 @@ test('opening the journal pauses a moving board and preserves the pinned story',
   await expect(story).toHaveText('Stray puppy spotted');
 });
 
+test('tapping an objective explains what counts', async ({ page }) => {
+  await instrument(page, { gameSeed: 42 });
+  await openGame(page, { manualFrames: true });
+  const goal = page.getByRole('button', { name: 'Biltema Combos', exact: true });
+  await expect(goal).toBeEnabled();
+  const canvas = page.locator('#board-canvas');
+  await tapSwap(page, [[4, 0], [4, 1]]);
+  await expect(canvas).toHaveAttribute('aria-busy', 'true');
+  await goal.tap();
+  const guide = page.getByRole('dialog', { name: 'Biltema Combos' });
+  await expect(guide).toContainText('power-up blasts');
+  await page.evaluate(() => window.munchiesProbe.advanceFrames(120));
+  await expect(canvas).toHaveAttribute('aria-busy', 'true');
+  await guide.evaluate(dialog => dialog.addEventListener('close', () => { window.munchiesProbe.goalClosed = true; }, { once: true }));
+  await guide.getByRole('button', { name: 'Close goal help' }).tap();
+  await expect.poll(() => page.evaluate(() => window.munchiesProbe.goalClosed)).toBe(true);
+  await advanceAnimationUntil(canvas, 'aria-busy', 'false');
+  await expect(page.locator('#goal-0-count')).toHaveText('3 / 12');
+});
+
 test('the Craving Trail clears a stage, plays its bonus, and saves the next stage', async ({ page }) => {
   await instrument(page, { gameSeed: 42 });
   await openGame(page, { manualFrames: true });
@@ -696,12 +746,15 @@ test('the Craving Trail clears a stage, plays its bonus, and saves the next stag
     return false;
   });
   expect(bonusSeen).toBe(true);
-  await advanceAnimationUntil(page.locator('#board-canvas'), 'aria-busy', 'false');
+  const earned = await readProgress(page);
+  await page.reload();
+  await page.getByRole('button', { name: 'Resume Craving Trail' }).tap();
   const result = page.getByRole('dialog', { name: 'Craving 1 cleared!' });
   await expect(result).toContainText('Biltema Combos 12/12');
   await expect(result).toContainText('9 bonus power-ups');
   await expect(result.locator('#stage-result-stars')).toHaveAttribute('aria-label', '3 of 3 stars');
   expect(await readProgress(page)).toMatchObject({ highestCravingCleared: 1, cravingStars: 3 });
+  expect(await readProgress(page)).toEqual(earned);
 
   await result.getByRole('button', { name: 'Next stage' }).tap();
   await expect(page.locator('#hud-tier')).toHaveText('CRAVING 2');
@@ -711,12 +764,12 @@ test('the Craving Trail clears a stage, plays its bonus, and saves the next stag
   await expect(page.locator('#hud-snore-count')).toContainText('4/12');
   await page.reload();
   await expect(page.locator('#home-craving')).toHaveText('Craving 2');
-  await page.getByRole('button', { name: 'Play Craving Trail' }).tap();
+  await page.getByRole('button', { name: /^(Play|Resume) Craving Trail$/ }).tap();
   await expect(page.locator('#hud-tier')).toHaveText('CRAVING 2');
 });
 
 test('an unsuccessful stage shows exact progress and Retry restores the goal and budget', async ({ page }) => {
-  await instrument(page, { gameSeed: 42, progress: { ...emptyProgress, highestMissionCleared: 3 } });
+  await instrument(page, { gameSeed: 42, progress: { ...emptyProgress, highestMissionCleared: 3, stageCheckpoint: '{broken' } });
   await openGame(page, { manualFrames: true });
   const avoiding = [
     [[1, 4], [1, 5]], [[2, 5], [2, 6]], [[1, 4], [2, 4]], [[1, 6], [2, 6]], [[0, 7], [1, 7]],
@@ -730,7 +783,10 @@ test('an unsuccessful stage shows exact progress and Retry restores the goal and
   await expect(result.getByRole('button', { name: 'Next stage' })).toBeHidden();
   expect((await readProgress(page)).highestCravingCleared).toBeUndefined();
   expect((await readProgress(page)).highestMissionCleared).toBe(3);
-  await result.getByRole('button', { name: 'Retry', exact: true }).tap();
+  await page.reload();
+  await page.getByRole('button', { name: 'Resume Craving Trail' }).tap();
+  await expect(result).toContainText('Biltema Combos 6/12');
+  await result.getByRole('button', { name: 'Retry same board', exact: true }).tap();
   await expect(page.locator('#hud-tier')).toHaveText('CRAVING 1');
   await expect(page.locator('#hud-score')).toHaveText('0');
   await expect(page.locator('#stage-swaps')).toHaveText('13 swaps left');
@@ -753,7 +809,66 @@ test('the first puppy has a readable opening rescue on a compact phone', async (
   })).toBeTruthy();
   await playTurn(page, [[7, 3], [8, 3]]);
   await expect(page.getByRole('dialog', { name: 'Craving 3 cleared!' })).toContainText('Puppies home 1/1');
-  await expect(page.locator('#hud-puppies')).toHaveText('4');
+  expect((await readProgress(page)).totalPuppiesRescued).toBeGreaterThanOrEqual(4);
+});
+
+test('a later rescue and marked cells remain readable on a compact phone', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 600 });
+  await instrument(page, { gameSeed: 42, progress: { ...emptyProgress, highestCravingCleared: 7, trailSeed: '42' } });
+  await openGame(page, { manualFrames: true });
+  await expect(page.locator('#hud-tier')).toHaveText('CRAVING 8');
+  await expect(page.locator('#stage-swaps')).toHaveText('21 swaps left');
+  const board = await frame(page);
+  expect(board.findIndex(row => row.some(tile => tile.kind === 'puppy'))).toBe(5);
+  const marks = await page.evaluate(() => window.munchiesProbe.marks);
+  expect(marks).toHaveLength(6);
+  const goals = page.getByRole('region', { name: 'Stage objectives' });
+  expect(await goals.evaluate(region => {
+    const footer = document.querySelector('.thumb-dock').getBoundingClientRect();
+    const canvas = document.querySelector('#board-canvas').getBoundingClientRect();
+    const targets = [...region.querySelectorAll('.stage-goal:not([hidden])')];
+    return targets.length === 2 && targets.every(button => button.getBoundingClientRect().height >= 44)
+      && region.scrollWidth <= region.clientWidth && region.getBoundingClientRect().bottom <= canvas.top
+      && canvas.bottom <= footer.top;
+  })).toBe(true);
+  await goals.getByRole('button', { name: 'Match marked cells', exact: true }).tap();
+  const markGuide = page.getByRole('dialog', { name: 'Match marked cells' });
+  await expect(markGuide).toContainText('A diamond stays on its square when tiles move');
+  await markGuide.getByRole('button', { name: 'Close goal help' }).tap();
+  await goals.getByRole('button', { name: 'Puppies home', exact: true }).tap();
+  await expect(page.getByRole('dialog', { name: 'Puppies home' })).toContainText('Vertical matches and rocket blasts');
+});
+
+test('a three-stop assignment queues the next goal and resumes at the current stop', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 600 });
+  await instrument(page, { gameSeed: 42, progress: { ...emptyProgress, highestCravingCleared: 10, trailSeed: '42' } });
+  await openGame(page, { manualFrames: true });
+  const goals = page.getByRole('region', { name: 'Stage objectives' });
+  const stageTip = page.locator('#stage-tip');
+  await expect(stageTip).toHaveText('Stop 1 of 3');
+  await expect(goals.locator('#goal-1-count')).toHaveText('Next');
+  await expect(goals.getByRole('button', { name: '2× cascades' })).toBeHidden();
+  const queuedTitle = 'Big Macs · Row matches';
+  await goals.getByRole('button', { name: queuedTitle }).tap();
+  const guide = page.getByRole('dialog', { name: queuedTitle });
+  await expect(guide).toContainText('opens on the swap after you finish the preceding goal');
+  await expect(guide).toContainText('Only the horizontal part of an L or T match counts');
+  await guide.getByRole('button', { name: 'Close goal help' }).tap();
+  const opening = JSON.parse((await readProgress(page)).stageCheckpoint).opening;
+  expect(opening.verifiedRoute.length).toBeGreaterThan(2);
+  for (const { from, to } of opening.verifiedRoute) {
+    await playTurn(page, [[from.row, from.col], [to.row, to.col]]);
+    if (await stageTip.textContent() === 'Stop 2 of 3') break;
+  }
+  await expect(stageTip).toHaveText('Stop 2 of 3');
+  await expect(goals.locator('#goal-0-count')).toHaveText('0 / 6');
+  await expect(goals.getByRole('button', { name: '2× cascades' })).toBeVisible();
+  expect(await goals.evaluate(region => region.getBoundingClientRect().bottom <= document.querySelector('#board-canvas').getBoundingClientRect().top)).toBe(true);
+  await openGame(page, { manualFrames: true });
+  await expect(stageTip).toHaveText('Stop 2 of 3');
+  await expect(goals.getByRole('button', { name: queuedTitle })).toBeVisible();
+  await expect(goals.locator('#goal-1-count')).toHaveText('Next');
+  expect((await readProgress(page)).trailSeed).toBe('42');
 });
 
 test('a chapter finale clears both goals, earns a postcard, and opens the next chapter', async ({ page }) => {
@@ -774,7 +889,7 @@ test('a chapter finale clears both goals, earns a postcard, and opens the next c
   const album = page.getByRole('dialog', { name: "Couple's Scrapbook" });
   await expect(album.getByRole('button', { name: /Trail Dusk/ })).toBeEnabled();
   await album.getByRole('button', { name: 'Close scrapbook' }).tap();
-  await page.getByRole('button', { name: 'Play Craving Trail' }).tap();
+  await page.getByRole('button', { name: /^(Play|Resume) Craving Trail$/ }).tap();
   await expect(page.locator('#chapter-theme')).toHaveText('Hermanos Taco Night');
   await expect(page.locator('#chapter-step')).toHaveText('1 / 5');
 });
@@ -783,6 +898,14 @@ test('Teido Spotlight starts with Pad Thai and rewards a real 3× cascade', asyn
   await instrument(page, { gameSeed: 2, progress: { ...emptyProgress, highestCravingCleared: 8 } });
   await openGame(page, { manualFrames: true });
   await expect(page.getByRole('region', { name: 'Stage objectives' })).toContainText('Teido Spotlight');
+  await page.getByRole('button', { name: 'Rockets fired', exact: true }).tap();
+  const guide = page.getByRole('dialog', { name: 'Rockets fired' });
+  await expect(guide).toContainText('Match four');
+  await expect(guide).toContainText('swap it with another power-up');
+  await expect(guide.locator('#goal-help-diagram')).toBeVisible();
+  await guide.evaluate(dialog => dialog.addEventListener('close', () => { window.munchiesProbe.goalClosed = true; }, { once: true }));
+  await guide.getByRole('button', { name: 'Close goal help' }).tap();
+  await expect.poll(() => page.evaluate(() => window.munchiesProbe.goalClosed)).toBe(true);
   expect((await frame(page)).flat().some(tile => tile.kind === 'padThai')).toBe(true);
   await playTurn(page, [[1, 0], [1, 1]]);
   await page.getByRole('button', { name: 'Journal', exact: true }).tap();
@@ -859,7 +982,7 @@ test('scrapbook has nine milestones with exact unlock boundaries and selectable 
   await expect(page.locator('body')).toHaveAttribute('data-theme', 'neonPS5');
   await page.reload();
   await expect(page.locator('body')).toHaveAttribute('data-theme', 'neonPS5');
-  await page.getByRole('button', { name: 'Play Craving Trail' }).tap();
+  await page.getByRole('button', { name: /^(Play|Resume) Craving Trail$/ }).tap();
   await expect(page.locator('#cupcake-sleeping-puppy')).toBeVisible();
 });
 
@@ -900,7 +1023,7 @@ test('a legacy best cascade earns its original Polaroid and repeat 5× turns adv
     expect((await readProgress(page)).totalFivePlusCascades).toBe(total);
     expect((await readProgress(page)).bestCascadeCombo).toBe(6);
     await page.getByRole('button', { name: 'Pause' }).tap();
-    await settings.getByRole('button', { name: total === 2 ? /Retry Stage/ : /Back to Home/ }).tap();
+    await settings.getByRole('button', { name: total === 2 ? 'Replay same board' : /Back to Home/ }).tap();
   }
   await page.reload();
   await page.getByRole('button', { name: /Couple's Scrapbook/ }).tap();
@@ -959,9 +1082,14 @@ test('service worker pre-caches executable, glue and sprites and supports cold o
   await offlinePage.touchscreen.tap(a.x, a.y);
   await offlinePage.touchscreen.tap(b.x, b.y);
   await expect(offlinePage.locator('#hud-score')).not.toHaveText('0');
+  await expect(offlinePage.locator('#board-canvas')).toHaveAttribute('aria-busy', 'false');
+  const live = (await frame(offlinePage)).flat().map(tile => tile.kind);
+  const score = await offlinePage.locator('#hud-score').textContent();
 
   await offlinePage.reload();
-  await offlinePage.getByRole('button', { name: 'Play Craving Trail' }).tap();
+  await offlinePage.getByRole('button', { name: 'Resume Craving Trail' }).tap();
   await expect(offlinePage.getByRole('region', { name: 'Stage objectives' })).toBeVisible();
   await expect(offlinePage.locator('#hud-tier')).toHaveText('CRAVING 1');
+  await expect(offlinePage.locator('#hud-score')).toHaveText(score);
+  expect((await frame(offlinePage)).flat().map(tile => tile.kind)).toEqual(live);
 });

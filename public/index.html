@@ -128,14 +128,16 @@
 
     <section id="stage-goals" class="stage-goals" aria-label="Stage objectives">
       <div class="stage-targets" role="status" aria-atomic="true">
-        <div id="goal-0" class="stage-goal">
+        <button type="button" id="goal-0" class="stage-goal" aria-labelledby="goal-0-title" aria-describedby="goal-0-count" aria-haspopup="dialog">
           <span class="goal-art" id="goal-0-art" aria-hidden="true"></span>
           <strong id="goal-0-title"></strong><span id="goal-0-count" class="goal-count"></span>
-        </div>
-        <div id="goal-1" class="stage-goal" hidden>
+          <span class="goal-info" aria-hidden="true">?</span>
+        </button>
+        <button type="button" id="goal-1" class="stage-goal" aria-labelledby="goal-1-title" aria-describedby="goal-1-count" aria-haspopup="dialog" hidden>
           <span class="goal-art" id="goal-1-art" aria-hidden="true"></span>
           <strong id="goal-1-title"></strong><span id="goal-1-count" class="goal-count"></span>
-        </div>
+          <span class="goal-info" aria-hidden="true">?</span>
+        </button>
         <span id="stage-tip" class="stage-tip" hidden></span>
       </div>
       <button type="button" id="btn-run-journal" class="journal-button" aria-haspopup="dialog">Journal</button>
@@ -183,12 +185,26 @@
       <p id="stage-result-stars" class="stage-stars"></p>
       <p id="stage-result-detail"></p>
       <p id="stage-result-objectives"></p>
+      <p id="stage-result-seed" class="board-seed"></p>
     </div>
     <div class="settings-actions stage-result-actions">
       <button type="button" id="btn-stage-next" class="btn-primary" hidden>Next stage</button>
-      <button type="button" id="btn-stage-retry" class="btn-primary">Retry</button>
+      <button type="button" id="btn-stage-retry" class="btn-primary">Retry same board</button>
+      <button type="button" id="btn-stage-new-board" class="btn-secondary">New board</button>
       <button type="button" id="btn-stage-home" class="btn-secondary">Home</button>
     </div>
+  </dialog>
+
+  <dialog id="dialog-goal-help" closedby="any" aria-labelledby="goal-help-title">
+    <div class="dialog-head">
+      <h1 id="goal-help-title"></h1>
+      <form method="dialog">
+        <button type="submit" class="dialog-close" aria-label="Close goal help" autofocus>Done</button>
+      </form>
+    </div>
+    <strong id="goal-help-progress" class="goal-count"></strong>
+    <pre id="goal-help-diagram" class="goal-diagram" aria-hidden="true" hidden></pre>
+    <p id="goal-help-instructions"></p>
   </dialog>
 
   <dialog id="dialog-run-journal" closedby="any" aria-labelledby="journal-title">
@@ -231,7 +247,9 @@
     </div>
 
     <div id="settings-ingame-actions" class="settings-actions" hidden>
-      <button type="button" id="btn-settings-restart" class="btn-secondary">↺ Retry Stage</button>
+      <p id="settings-board-seed" class="board-seed"></p>
+      <button type="button" id="btn-settings-restart" class="btn-secondary">Replay same board</button>
+      <button type="button" id="btn-settings-new-board" class="btn-secondary">New board</button>
       <button type="button" id="btn-settings-home" class="btn-danger">🏠 Back to Home</button>
     </div>
 

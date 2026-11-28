@@ -146,7 +146,7 @@ public struct Tile: Identifiable, Hashable, Codable, Sendable {
 }
 
 /// Deterministic SplitMix64 PRNG for 100% reproducible boards and tests.
-public struct SeededRNG: RandomNumberGenerator, Sendable {
+public struct SeededRNG: RandomNumberGenerator, Codable, Hashable, Sendable {
     private var state: UInt64
 
     public init(seed: UInt64) {

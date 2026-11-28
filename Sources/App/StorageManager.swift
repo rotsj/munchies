@@ -143,6 +143,8 @@ struct PersistedProgress: Codable {
     var highestMissionCleared: Int? // Retained when rewriting a save from the earlier Missions release.
     var highestCravingCleared: Int?
     var cravingStars: UInt64?
+    var stageCheckpoint: String?
+    var trailSeed: String?
 
     var soundEffectsEnabled: Bool = true
     var backgroundMusicEnabled: Bool?
@@ -165,6 +167,7 @@ struct PersistedProgress: Codable {
 final class StorageManager {
     private let storageKey = "munchies.pwa.progress.v1"
     var data: PersistedProgress
+    private(set) var checkpoint: CravingCheckpoint?
 
     init() {
         if let storage = JSObject.global.localStorage.object,
@@ -174,12 +177,30 @@ final class StorageManager {
         } else {
             self.data = PersistedProgress()
         }
+        if let serialized = data.stageCheckpoint,
+           let saved = try? JSONDecoder().decode(CravingCheckpoint.self, from: Data(serialized.utf8)),
+           let attempt = saved.restore()?.stage {
+            let number = attempt.definition.number
+            if case .cleared = attempt.result {
+                if number == data.cravingsCleared { checkpoint = saved }
+            } else if number == data.nextCraving {
+                checkpoint = saved
+            }
+        }
+        if checkpoint == nil { data.stageCheckpoint = nil }
     }
 
     func save() {
         guard let encoded = try? JSONEncoder().encode(data),
               let storage = JSObject.global.localStorage.object else { return }
         _ = storage.setItem?(storageKey, String(decoding: encoded, as: UTF8.self))
+    }
+
+    func assignmentSeed() -> UInt64 {
+        if let saved = data.trailSeed, let seed = UInt64(saved), seed != 0 { return seed }
+        let seed = UInt64.random(in: 1...UInt64.max)
+        data.trailSeed = String(seed)
+        return seed
     }
 
     func isUnlocked(_ milestone: ScrapbookMilestone) -> Bool {
@@ -213,7 +234,24 @@ final class StorageManager {
         }
     }
 
-    func recordProgress(from previous: RunStats, to current: RunStats, steps: [BoardStep], stage: CravingAttempt?) {
+    func saveStage(opening: CravingOpening, game: CascadeResolver, lastCombo: Int = 1) {
+        setCheckpoint(CravingCheckpoint(opening: opening, game: game, lastCombo: lastCombo))
+        save()
+    }
+
+    func saveStage(game: CascadeResolver, lastCombo: Int) {
+        guard let opening = checkpoint?.opening else { return }
+        saveStage(opening: opening, game: game, lastCombo: lastCombo)
+    }
+
+    func dismissStageResult() {
+        checkpoint = nil
+        data.stageCheckpoint = nil
+        save()
+    }
+
+    func recordProgress(from previous: RunStats, game: CascadeResolver, steps: [BoardStep], lastCombo: Int) {
+        let current = game.stats
         guard previous.movesMade != current.movesMade else { return }
         data.highScore = max(data.highScore, current.score)
         data.cumulativeScore = adding(current.score - previous.score, to: data.cumulativeScore)
@@ -230,7 +268,7 @@ final class StorageManager {
         data.bestCascadeCombo = max(data.bestCascadeCombo, current.maxCascadeReached)
         data.totalSnoreBubblesPopped = adding(current.snoreBubblesPopped - previous.snoreBubblesPopped, to: data.totalSnoreBubblesPopped)
         data.highestTierReached = max(data.highestTierReached, current.tier)
-        if let stage, case .cleared(let stars, _) = stage.result,
+        if let stage = game.stage, case .cleared(let stars, _) = stage.result,
            stage.definition.number == data.nextCraving, stage.definition.number > data.cravingsCleared {
             data.highestCravingCleared = stage.definition.number
             data.cravingStars = adding(stars, to: data.cravingStars ?? 0)
@@ -238,7 +276,16 @@ final class StorageManager {
                 data.totalTeidoSurgesTriggered = adding(1, to: data.totalTeidoSurgesTriggered)
             }
         }
+        if let opening = checkpoint?.opening {
+            setCheckpoint(CravingCheckpoint(opening: opening, game: game, lastCombo: lastCombo))
+        }
         save()
+    }
+
+    private func setCheckpoint(_ value: CravingCheckpoint) {
+        guard let encoded = try? JSONEncoder().encode(value) else { return }
+        checkpoint = value
+        data.stageCheckpoint = String(decoding: encoded, as: UTF8.self)
     }
 
     private func adding(_ increase: Int, to total: UInt64) -> UInt64 {

@@ -77,11 +77,11 @@ final class MunchiesAppController {
         dom.showScreen("home")
 
         dom.onPlayTapped = { [weak self] in
-            self?.startStage()
+            self?.resumeTrail()
         }
         dom.onNextStageTapped = { [weak self] in
             guard let self, case .cleared = self.resolver.stage?.result else { return }
-            self.startStage()
+            self.startNewBoard()
         }
         dom.onHomeTapped = { [weak self] in
             guard let self else { return }
@@ -90,13 +90,16 @@ final class MunchiesAppController {
             self.renderer.cancelPlayback()
             self.input.reset()
             self.runJournal.reset()
+            if case .cleared = self.resolver.stage?.result { self.storage.dismissStageResult() }
             self.dom.updateHomeStats(storage: self.storage)
             self.dom.renderScrapbook(storage: self.storage)
             self.dom.showScreen("home")
         }
         dom.onRestartTapped = { [weak self] in
-            guard let self else { return }
-            self.startStage()
+            self?.replayOpening()
+        }
+        dom.onNewBoardTapped = { [weak self] in
+            self?.startNewBoard()
         }
         dom.onShuffleTapped = { [weak self] in
             self?.handleManualShuffle()
@@ -132,11 +135,44 @@ final class MunchiesAppController {
         startAnimationLoop()
     }
 
-    private func startStage() {
+    private func resumeTrail() {
+        if let saved = storage.checkpoint, let game = saved.restore() {
+            showStage(game, seed: saved.opening.seed, lastCombo: saved.lastCombo)
+        } else {
+            startNewBoard()
+        }
+    }
+
+    private func startNewBoard() {
+        let number = storage.data.nextCraving
+        let previous = storage.checkpoint?.opening
+        let sameStage = previous?.stage.number == number ? previous : nil
+        let seed = UInt64.random(in: 1...UInt64.max)
+        let stage = sameStage?.stage ?? CravingStage(number: number, trailSeed: storage.assignmentSeed())
+        let opening = CravingOpening.select(stage: stage, seed: seed, excluding: sameStage?.seed)
+        beginStage(opening)
+    }
+
+    private func replayOpening() {
+        if let opening = storage.checkpoint?.opening, opening.stage.number == storage.data.nextCraving {
+            beginStage(opening)
+        } else {
+            startNewBoard()
+        }
+    }
+
+    private func beginStage(_ opening: CravingOpening) {
+        let game = CascadeResolver(opening: opening)
+        storage.saveStage(opening: opening, game: game)
+        showStage(game, seed: opening.seed)
+    }
+
+    private func showStage(_ game: CascadeResolver, seed: UInt64, lastCombo: Int = 1) {
+        guard let attempt = game.stage else { return }
         isPlaying = true
         isDialogPaused = false
         lastFrameMs = 0
-        activeCombo = 1
+        activeCombo = lastCombo
         bonusPitch = 0
         cupcakeState = "idle"
         teidoState = "gaming"
@@ -145,18 +181,21 @@ final class MunchiesAppController {
         idleSeconds = 0
         input.reset()
         renderer.cancelPlayback()
-        let stage = CravingStage(number: storage.data.nextCraving)
-        resolver = CascadeResolver(stage: stage, seed: UInt64.random(in: 1...UInt64.max))
-        runJournal.beginStage(stage)
+        resolver = game
+        runJournal.beginStage(attempt.definition)
         dom.showScreen("game")
-        if let attempt = resolver.stage { dom.updateStage(attempt) }
+        dom.updateStage(attempt)
+        dom.updateBoardSeed(seed)
         renderer.resize()
         renderer.cosmetics = storage.cosmetics
+        renderer.markedCells = attempt.markedCells
         renderer.syncFullBoard(resolver.board)
         renderer.render()
+        refreshIdleAvatars()
         refreshHUD()
         audio.unlockIfNeeded()
         syncMusicPlayback()
+        if let result = attempt.result { dom.showStageResult(attempt, result: result) }
     }
 
     private var canPlayTurn: Bool {
@@ -172,14 +211,20 @@ final class MunchiesAppController {
         if resolver.stats.movesMade > previous.movesMade, let stage = resolver.stage {
             dom.updateStageBudget(stage.movesRemaining)
         }
-        storage.recordProgress(from: previous, to: resolver.stats, steps: steps, stage: resolver.stage)
+        let lastCombo = steps.reduce(1) { depth, step in
+            if case .matchCleared(_, let wave, _, _) = step { return max(depth, wave) }
+            return depth
+        }
+        storage.recordProgress(from: previous, game: resolver, steps: steps, lastCombo: lastCombo)
         play(steps)
     }
 
     private func handleManualShuffle() {
         guard canPlayTurn else { return }
         input.reset()
-        play(resolver.triggerEmergencyShuffle())
+        let steps = resolver.triggerEmergencyShuffle()
+        if !steps.isEmpty { storage.saveStage(game: resolver, lastCombo: activeCombo) }
+        play(steps)
     }
 
     private func play(_ steps: [BoardStep]) {
@@ -197,6 +242,7 @@ final class MunchiesAppController {
         refreshIdleAvatars()
         refreshHUD()
         guard let attempt = resolver.stage else { return }
+        renderer.markedCells = attempt.markedCells
         runJournal.finishTurn(moves: resolver.stats.movesMade, progress: attempt.progressFraction)
         dom.updateStage(attempt)
         if let result = attempt.result {
@@ -359,7 +405,10 @@ final class MunchiesAppController {
                     self.idleSeconds += min(0.05, max(0, dt))
                     if self.idleSeconds >= 5.0 {
                         self.idleSeconds = 0
-                        if let hint = self.resolver.suggestedMove() {
+                        let fresh = self.resolver.stats.movesMade == 0
+                            && self.resolver.stats.availableShuffles == DifficultyConfig.startingEmergencyShuffles
+                        let openingHint = fresh ? self.storage.checkpoint?.opening.verifiedRoute?.first : nil
+                        if let hint = openingHint ?? self.resolver.suggestedMove() {
                             self.renderer.pulseHint(hint)
                         }
                     }

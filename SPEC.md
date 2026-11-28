@@ -75,19 +75,19 @@ Animated portraits of **Cupcake** and **Teido** flank the top HUD next to the Sc
 
 ## 4. The Craving Trail
 
-Craving stages form the main game. The home screen resumes at the first uncleared stage. Five stages make a chapter with a two-objective finale. Biltema Run, Hermanos Taco Night, Partille Poke Date, and PS5 After Dark repeat as numbered encores. Stage numbers continue across loops.
+Craving stages form the main game. The first chapter teaches collection, snores, rescue, and Cupcake Spotlight. Five stages make a chapter. Biltema Run, Hermanos Taco Night, Partille Poke Date, and PS5 After Dark repeat as numbered encores. Stage numbers continue across loops.
 
-| Chapter slot | Objective | Opening setup |
-| --- | --- | --- |
-| 1 | Collect the chapter's snack | Normal opening board |
-| 2 | Pop four snore bubbles | Four bubbles placed in separate areas with nearby matching opportunities |
-| 3 | Guide one puppy to the bottom | The puppy starts one row from home with at least two visible opening swaps that can rescue it |
-| 4 | Cupcake or Teido Spotlight | Cupcakes and Big Macs count twice for Cupcake, and puppies visit more frequently. Teido starts with Pad Thai and a Korv Rocket. A 3× cascade grants the existing PS5 Combo Perk. |
-| 5 | Collect the chapter's snack and finish a second goal | Second goals rotate through snores, a Fiesta Bomb, a puppy, and a special-tile combination. Relevant pieces are ready on the opening board. |
+After the introduction, each save's Trail seed shuffles collections of compatible assignments. An assignment cannot repeat within a shuffle cycle. Each chapter mixes paired goals, marked areas, and a rescue or snore visit. Some stages have a three-stop relay, and later finales have two ordered goals. Relays open each goal on the swap after the preceding goal is finished. The HUD shows the current and upcoming goals. Stage budgets range from 12 to 25 swaps.
 
-Legal swaps spend one move. Failed swaps and the emergency shuffle leave the budget alone. Cleared snacks count from matches, specials, and rescue blasts. Popped snores, rescues, and qualifying special activations each count once. Stage goals and the swap budget stay in view above the board. After idle play, the hint favors visible moves that advance an unfinished goal.
+Orders can ask for a snack in a particular area, a horizontal or vertical line, a 4+ match, the first match, a cascade, or a blast. Diamonds mark fixed squares that must be cleared once. Some only count matches. Other assignments call for one of six named combinations, crafting and firing power-ups, Pad Thai blasts, or a certain number of swaps that clear at least 12 tiles each. Cupcake and Teido Spotlights continue to use their existing perks.
 
-Completing every objective clears the stage, including on its final swap. Each spare swap adds one rocket or bomb to a chain of bonus detonations using the normal blast and scoring rules. A clear earns one star, rising to two with at least two spare swaps or three with at least five. The game saves the clear and stars before showing the result. Failure shows the exact progress on each objective. Retry starts a fresh seeded board at the same stage and uses the same budget.
+The first puppy starts one row from home with two visible winning opening swaps. Later puppies start three or four rows from home, with matches available below their lane. The generator screens up to 18 seeds by playing legal swaps through the real resolver. If needed, it compares alternative moves on the four closest boards. A verified opening has a route to every goal within budget. The closest candidate is still playable if the bounded search finds no clear.
+
+Legal swaps spend one move. Failed swaps and the emergency shuffle leave the budget alone. Cleared snacks count from matches, specials, and rescue blasts. Popped snores, rescues, and qualifying special activations each count once. Crafting credits come from the matching pattern, and a qualifying cascade gives one credit per swap. Tap any goal to see its progress, what counts, and the shape needed to make a power-up. The guide pauses play.
+
+Completing every objective clears the stage, including on its final swap. Each spare swap adds one rocket or bomb to a chain of bonus detonations using the normal blast and scoring rules. A clear earns one star, rising to two with at least two spare swaps or three with at least five. Failure shows exact progress on each objective.
+
+**Resume Craving Trail** restores the saved board, assignment, relay stop, uncleared diamonds, moves, shuffles, score, and refill stream. A valid swap or shuffle saves the settled state locally before its animation. Stage results and lifetime rewards are saved together. **Replay same board** restores the seeded opening, and **New board** selects a different board seed for the same stage and assignment. The Trail seed is saved separately from the board seed. These actions are available offline.
 
 The Couple's Scrapbook keeps its illustrated tracks and cosmetic unlocks. Craving Trail Postcards advances with chapter finales and unlocks the Trail Dusk backdrop after the first finale. Each track keeps an uncapped sequence of next goals. Teido Spotlight clears add to the existing PS5 scrapbook track.
 

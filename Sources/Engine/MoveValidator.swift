@@ -1,5 +1,5 @@
 /// Represents a legal swap between two orthogonally adjacent positions.
-public struct ValidMove: Hashable, Sendable {
+public struct ValidMove: Codable, Hashable, Sendable {
     public let from: GridPos
     public let to: GridPos
 

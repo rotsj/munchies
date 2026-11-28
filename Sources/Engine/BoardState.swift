@@ -5,19 +5,25 @@ public struct MatchGroup: Hashable, Sendable {
     public let maxHorizontalRun: Int
     public let maxVerticalRun: Int
     public let intersection: GridPos?
+    let horizontal: Set<GridPos>
+    let vertical: Set<GridPos>
 
     public init(
         kind: StandardTileKind,
         positions: Set<GridPos>,
         maxHorizontalRun: Int,
         maxVerticalRun: Int,
-        intersection: GridPos?
+        intersection: GridPos?,
+        horizontal: Set<GridPos> = [],
+        vertical: Set<GridPos> = []
     ) {
         self.kind = kind
         self.positions = positions
         self.maxHorizontalRun = maxHorizontalRun
         self.maxVerticalRun = maxVerticalRun
         self.intersection = intersection
+        self.horizontal = horizontal
+        self.vertical = vertical
     }
 
     /// Determines the special modifier earned by this match group.
@@ -44,7 +50,7 @@ public enum SwipeAxis: Sendable {
 }
 
 /// Pure-Swift representation of the 8x9 Munchies game board and its deterministic RNG.
-public struct BoardState: Sendable {
+public struct BoardState: Codable, Hashable, Sendable {
     public static let rows: Int = 9
     public static let cols: Int = 8
 
@@ -251,7 +257,9 @@ public struct BoardState: Sendable {
                     positions: allPositions,
                     maxHorizontalRun: maxH,
                     maxVerticalRun: maxV,
-                    intersection: intersection
+                    intersection: intersection,
+                    horizontal: hPositions,
+                    vertical: vPositions
                 )
             )
         }

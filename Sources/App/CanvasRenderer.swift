@@ -69,6 +69,7 @@ final class CanvasRenderer {
     var boardOriginY: Double = 12
 
     var cosmetics = BoardCosmetics()
+    var markedCells: [GridPos] = []
     var screenShakeEnabled: Bool = true
     var isAnimating: Bool = false
 
@@ -577,10 +578,30 @@ final class CanvasRenderer {
 
         drawBoardContainer()
         drawTiles()
+        drawMarkedCells()
         drawBeams()
         drawParticles()
         drawCallouts()
 
+        _ = ctx.restore?()
+    }
+
+    private func drawMarkedCells() {
+        guard !markedCells.isEmpty else { return }
+        _ = ctx.save?()
+        ctx.font = .string("bold \(max(10, cellSize * 0.29))px system-ui")
+        ctx.textAlign = .string("center")
+        ctx.textBaseline = .string("middle")
+        ctx.lineWidth = .number(2.5)
+        ctx.strokeStyle = .string("#241b34")
+        ctx.fillStyle = .string("#ffe0a1")
+        for mark in markedCells {
+            let center = centerPoint(for: mark)
+            let x = center.0 - cellSize * 0.33
+            let y = center.1 - cellSize * 0.32
+            _ = ctx.strokeText?("◆", x, y)
+            _ = ctx.fillText?("◆", x, y)
+        }
         _ = ctx.restore?()
     }
 

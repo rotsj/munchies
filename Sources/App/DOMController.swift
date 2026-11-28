@@ -4,14 +4,20 @@ import JavaScriptKit
 /// Swift-driven DOM controller managing the Home Screen, reactive Cupcake & Teido HUD,
 /// native `<dialog>` modals (Settings, Scrapbook, Game Over), and theme classes.
 final class DOMController {
-    private static let pausingDialogs = ["dialog-settings", "dialog-run-journal"]
+    private static let pausingDialogs = ["dialog-settings", "dialog-run-journal", "dialog-goal-help"]
     private let document = JSObject.global.document.object!
     private var closures: [JSClosure] = []
+    private var displayedAttempt: CravingAttempt?
+    private var firstDisplayedGoal: Int {
+        guard let attempt = displayedAttempt, let leg = attempt.relayLeg else { return 0 }
+        return min(leg, attempt.objectives.count - 2)
+    }
 
     var onPlayTapped: (() -> Void)?
     var onNextStageTapped: (() -> Void)?
     var onHomeTapped: (() -> Void)?
     var onRestartTapped: (() -> Void)?
+    var onNewBoardTapped: (() -> Void)?
     var onShuffleTapped: (() -> Void)?
     var onSettingsChanged: ((Bool, Bool, Bool, Bool) -> Void)?
     var onThemeSelected: ((BackdropTheme) -> Void)?
@@ -24,6 +30,9 @@ final class DOMController {
         bindClick("btn-home-settings") { [weak self] in self?.openDialog("dialog-settings") }
         bindClick("btn-pause") { [weak self] in self?.openDialog("dialog-settings") }
         bindClick("btn-shuffle") { [weak self] in self?.onShuffleTapped?() }
+        for index in 0..<2 {
+            bindClick("goal-\(index)") { [weak self] in self?.showGoalHelp(at: index) }
+        }
         bindClick("btn-settings-restart") { [weak self] in
             self?.closeDialog("dialog-settings")
             self?.onRestartTapped?()
@@ -32,6 +41,10 @@ final class DOMController {
             self?.closeDialog("dialog-settings")
             self?.onHomeTapped?()
         }
+        bindClick("btn-settings-new-board") { [weak self] in
+            self?.closeDialog("dialog-settings")
+            self?.onNewBoardTapped?()
+        }
         bindClick("btn-stage-retry") { [weak self] in
             self?.closeDialog("dialog-stage-result")
             self?.onRestartTapped?()
@@ -39,6 +52,10 @@ final class DOMController {
         bindClick("btn-stage-next") { [weak self] in
             self?.closeDialog("dialog-stage-result")
             self?.onNextStageTapped?()
+        }
+        bindClick("btn-stage-new-board") { [weak self] in
+            self?.closeDialog("dialog-stage-result")
+            self?.onNewBoardTapped?()
         }
         bindClick("btn-stage-home") { [weak self] in
             self?.closeDialog("dialog-stage-result")
@@ -100,7 +117,9 @@ final class DOMController {
     func updateHomeStats(storage: StorageManager) {
         setText("home-highscore", "\(storage.data.highScore)")
         setText("home-puppies", "\(storage.data.totalPuppiesRescued)")
-        setText("home-craving", "Craving \(storage.data.nextCraving)")
+        let stage = storage.checkpoint?.opening.stage.number ?? storage.data.nextCraving
+        setText("home-craving", "Craving \(stage)")
+        setText("home-play-title", storage.checkpoint == nil ? "Play Craving Trail" : "Resume Craving Trail")
         let tiersEarned = storage.tiersEarned
         setText("home-scrapbook-count", "\(tiersEarned) \(tiersEarned == 1 ? "tier" : "tiers")")
     }
@@ -108,7 +127,7 @@ final class DOMController {
     func updateStage(_ attempt: CravingAttempt) {
         let stage = attempt.definition
         setText("hud-tier", "CRAVING \(stage.number)")
-        let chapterName = stage.chapterTheme + (stage.isFinale ? " Finale" : "")
+        let chapterName = stage.chapterTheme + (stage.isRelay ? " Relay" : (stage.isFinale ? " Finale" : ""))
         let chapter = stage.encore > 0 ? "\(chapterName) · Encore \(stage.encore)" : chapterName
         setText("chapter-theme", chapter)
         _ = byId("chapter-theme")?.setAttribute?("title", chapter)
@@ -121,31 +140,39 @@ final class DOMController {
         }
 
         updateStageBudget(attempt.movesRemaining)
-        for index in 0..<2 {
-            let id = "goal-\(index)"
+        displayedAttempt = attempt
+        for slot in 0..<2 {
+            let index = firstDisplayedGoal + slot
+            let id = "goal-\(slot)"
             let row = byId(id)
             row?.hidden = .boolean(index >= attempt.objectives.count)
             guard index < attempt.objectives.count else { continue }
             let objective = attempt.objectives[index]
-            let copy = goalCopy(objective.goal)
+            let copy = GoalGuide(objective.goal)
             setText("\(id)-title", copy.title)
-            setText("\(id)-count", "\(objective.progress) / \(objective.goal.target)")
+            let queued = attempt.isQueued(index)
+            setText("\(id)-count", queued ? "Next" : "\(objective.progress) / \(objective.goal.target)")
             if let art = byId("\(id)-art") {
                 art.textContent = .string(copy.symbol)
                 art.style.backgroundImage = .string(copy.icon.map { "url('./assets/\($0).svg')" } ?? "none")
             }
             _ = row?.toggleAttribute?("data-complete", objective.remaining == 0)
+            _ = row?.toggleAttribute?("data-queued", queued)
         }
 
         let tip: String?
-        switch stage.spotlight {
-        case .cupcake: tip = "Cupcake Spotlight · 2× favorites"
-        case .teido: tip = "Teido Spotlight · 3× earns a rocket"
-        case .none:
-            tip = switch stage.goals.count == 1 ? stage.goals.first : nil {
-            case .puppies: "Match below the puppy to guide it home"
-            case .snores: "Match beside a bubble to pop it"
-            default: nil
+        if stage.goals.count > 2, let leg = attempt.relayLeg {
+            tip = "Stop \(leg + 1) of \(stage.goals.count)"
+        } else {
+            switch stage.spotlight {
+            case .cupcake: tip = "Cupcake Spotlight · 2× favorites"
+            case .teido: tip = "Teido Spotlight · 3× earns a rocket"
+            case .none:
+                tip = switch stage.goals.count == 1 ? stage.goals.first : nil {
+                case .puppies(let count): count == 1 ? "Match below the puppy to guide it home" : "Match below each puppy to guide it home"
+                case .snores: "Match beside a bubble to pop it"
+                default: nil
+                }
             }
         }
         byId("stage-tip")?.hidden = .boolean(tip == nil)
@@ -160,26 +187,25 @@ final class DOMController {
         setText("stage-swaps", "Bonus ×\(count)")
     }
 
-    private func goalCopy(_ goal: CravingGoal) -> (title: String, icon: String?, symbol: String) {
-        switch goal {
-        case .snacks(let kind, _):
-            let title: String
-            switch kind {
-            case .cupcake: title = "Cupcakes"
-            case .teido: title = "Teido tiles"
-            case .hermanosTaco: title = "Hermanos Tacos"
-            case .partillePoke: title = "Poke Bowls"
-            case .biltemaCombo: title = "Biltema Combos"
-            case .bigMac: title = "Big Macs"
-            }
-            return (title, "tile-\(kind.rawValue)", "")
-        case .favorites: return ("Cupcakes + Big Macs", "tile-bigMac", "")
-        case .puppies: return ("Puppies home", "tile-puppy", "")
-        case .snores: return ("Snores popped", nil, "Zzz")
-        case .specials(.rockets, _): return ("Rockets fired", "event-rocket", "")
-        case .specials(.bombs, _): return ("Fiesta Bombs fired", nil, "✦")
-        case .specials(.combinations, _): return ("Specials combined", nil, "↔✦")
-        }
+    func updateBoardSeed(_ seed: UInt64) {
+        let label = "Board seed \(seed)"
+        setText("settings-board-seed", label)
+        setText("stage-result-seed", label)
+    }
+
+    private func showGoalHelp(at slot: Int) {
+        let index = firstDisplayedGoal + slot
+        guard let attempt = displayedAttempt, attempt.objectives.indices.contains(index) else { return }
+        let objective = attempt.objectives[index]
+        let guide = GoalGuide(objective.goal)
+        setText("goal-help-title", guide.title)
+        setText("goal-help-progress", "\(objective.progress) / \(objective.goal.target)")
+        let instructions = attempt.isQueued(index)
+            ? "This goal opens on the swap after you finish the preceding goal. \(guide.instructions)" : guide.instructions
+        setText("goal-help-instructions", instructions)
+        byId("goal-help-diagram")?.hidden = .boolean(guide.diagram == nil)
+        setText("goal-help-diagram", guide.diagram ?? "")
+        openDialog("dialog-goal-help")
     }
 
     func updateHUD(
@@ -332,12 +358,13 @@ final class DOMController {
             setText("stage-result-detail", "Craving \(number)")
         }
         let summary = attempt.objectives.map {
-            "\(goalCopy($0.goal).title) \($0.progress)/\($0.goal.target)"
+            "\(GoalGuide($0.goal).title) \($0.progress)/\($0.goal.target)"
         }.joined(separator: " · ")
         setText("stage-result-objectives", summary)
         byId("stage-result-stars")?.hidden = .boolean(!won)
         byId("btn-stage-next")?.hidden = .boolean(!won)
         byId("btn-stage-retry")?.hidden = .boolean(won)
+        byId("btn-stage-new-board")?.hidden = .boolean(won)
         openDialog("dialog-stage-result")
     }
 

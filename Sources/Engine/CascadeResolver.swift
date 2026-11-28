@@ -1,6 +1,6 @@
 /// Pure-Swift Match-3 Engine & step-by-step Cascade Resolver.
 /// Zero browser/JS imports — runs identically on macOS XCTest and SwiftWasm.
-public struct CascadeResolver: Sendable {
+public struct CascadeResolver: Codable, Sendable {
     public var board: BoardState
     public var stats: RunStats
     public var movesSinceLastSnore: Int
@@ -16,8 +16,12 @@ public struct CascadeResolver: Sendable {
     }
 
     public init(stage: CravingStage, seed: UInt64 = 42) {
-        self.init(board: CravingBoardSetup.makeBoard(stage: stage, seed: seed), startingTier: stage.difficultyTier)
-        self.stage = CravingAttempt(stage)
+        self.init(opening: CravingOpening(stage: stage, seed: seed))
+    }
+
+    public init(opening: CravingOpening) {
+        self.init(board: opening.board, startingTier: opening.stage.difficultyTier)
+        stage = CravingAttempt(opening.stage)
         nextPuppyScoreThreshold = currentConfig.basePuppyPointInterval
     }
 
@@ -48,10 +52,14 @@ public struct CascadeResolver: Sendable {
 
     public func suggestedMove() -> ValidMove? {
         guard !isGameOver else { return nil }
-        return stage?.hint(in: board) ?? MoveValidator.findBestHint(in: board)
+        return stage?.rankedMoves(in: board).first ?? MoveValidator.findBestHint(in: board)
     }
 
     public mutating func performSwap(from a: GridPos, to b: GridPos) -> [BoardStep] {
+        performSwap(from: a, to: b, awardFinale: true)
+    }
+
+    mutating func performSwap(from a: GridPos, to b: GridPos, awardFinale: Bool) -> [BoardStep] {
         let previousMoves = stats.movesMade
         var steps = resolveSwap(from: a, to: b)
         guard stats.movesMade > previousMoves, var attempt = stage else { return steps }
@@ -66,7 +74,7 @@ public struct CascadeResolver: Sendable {
                     if case .gameOver = step { return true }
                     return false
                 }
-                playStageFinale(bonusMoves, steps: &steps)
+                if awardFinale { playStageFinale(bonusMoves, steps: &steps) }
             }
         }
         return steps
@@ -485,6 +493,8 @@ public struct CascadeResolver: Sendable {
         for group in groups {
             allMatchedPositions.formUnion(group.positions)
             matchedKinds.append(group.kind)
+            let source = CravingClearSource.match(.init(group: group, depth: cascadeDepth))
+            for cell in group.positions { stage?.collect(group.kind, at: cell, via: source) }
 
             if group.kind == .bigMac {
                 matchedBigMac = true
@@ -533,7 +543,6 @@ public struct CascadeResolver: Sendable {
 
         let specialSpawnPositions = Set(createdSpecials.map(\.0))
         for pos in allMatchedPositions {
-            stage?.collect(board[pos]?.kind.standardKind)
             board[pos] = nil
             if !specialSpawnPositions.contains(pos) { tilesCleared += 1 }
         }
@@ -700,7 +709,7 @@ public struct CascadeResolver: Sendable {
                 stats.bigMacsMatched += 1
             }
 
-            stage?.collect(tile.kind.standardKind)
+            stage?.collect(tile.kind.standardKind, at: pos, via: .blast)
             board[pos] = nil
             tilesCleared += 1
             clearedPositions.append(pos)
@@ -785,7 +794,7 @@ public struct CascadeResolver: Sendable {
                     stats.snoreBubblesPopped += 1
                     steps.append(.snorePopped(at: bp, pointsAwarded: awardPoints(200)))
                 }
-                stage?.collect(tile.kind.standardKind)
+                stage?.collect(tile.kind.standardKind, at: bp, via: .blast)
                 board[bp] = nil
                 tilesCleared += 1
                 clearedBlast.append(bp)

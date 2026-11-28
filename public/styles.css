@@ -567,15 +567,39 @@ html, body {
 }
 
 .stage-targets { display: grid; gap: 3px; min-width: 0; }
+.stage-goals:has(#goal-1:not([hidden])) { block-size: 103px; }
+.stage-goals:has(.stage-tip:not([hidden])) { block-size: 76px; }
+.stage-goals:has(#goal-1:not([hidden])):has(.stage-tip:not([hidden])) { block-size: auto; min-block-size: 103px; }
 .stage-goal {
   display: grid;
-  grid-template-columns: 29px minmax(0, 1fr) auto;
+  grid-template-columns: 29px minmax(0, 1fr) auto 18px;
   align-items: center;
   gap: 6px;
-  min-height: 26px;
+  min-height: 44px;
+  min-width: 0;
+  padding: 2px 4px;
+  border: 1px solid #5f526e;
+  border-radius: 8px;
+  background: #322942;
   color: #faf1f7;
+  font: inherit;
   font-size: 14px;
   line-height: 1.05;
+  text-align: start;
+  cursor: pointer;
+}
+.stage-goal:hover { background: #40334e; }
+.stage-goal:focus-visible { outline: 2px solid #ffdfa4; outline-offset: -2px; }
+.goal-info {
+  display: grid;
+  place-items: center;
+  width: 17px;
+  height: 17px;
+  border: 1px solid #a58eb5;
+  border-radius: 50%;
+  color: #ebd3f3;
+  font-size: 12px;
+  font-weight: 800;
 }
 .stage-goal[hidden],
 .stage-tip[hidden],
@@ -598,6 +622,7 @@ html, body {
   white-space: nowrap;
 }
 .stage-goal[data-complete] .goal-count { color: #b9f1ce; }
+.stage-goal[data-queued] .goal-count { color: #d9c0ec; }
 .stage-tip { padding-inline-start: 35px; color: #f1bee3; font-size: 13px; line-height: 1.12; }
 
 .run-focus {
@@ -645,6 +670,17 @@ html, body {
 .stage-result-copy p { color: #e4dbe8; }
 .stage-result-copy .stage-stars { color: #ffdb87; font-size: 28px; letter-spacing: 0.12em; }
 .stage-result-copy p[hidden] { display: none; }
+.board-seed { margin: 0; color: #d9c5de; font-size: 13px; overflow-wrap: anywhere; }
+#goal-help-instructions { margin: 0; line-height: 1.45; }
+.goal-diagram {
+  margin: 0;
+  padding: 10px 14px;
+  border-radius: 8px;
+  background: #30243e;
+  color: #ffc578;
+  font-size: 18px;
+}
+.goal-diagram[hidden] { display: none; }
 
 .event-card {
   --event-accent: #f2bee0;
